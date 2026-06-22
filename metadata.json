@@ -1,0 +1,6 @@
+{
+  "name": "Route Resilience FRS",
+  "description": "Functional Requirements Specification and Interactive Simulator for Occlusion-Robust Road Extraction & Criticality Analysis",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
