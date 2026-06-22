@@ -1,0 +1,130 @@
+# Road Recovery and Reconstruction System - AI Microservice
+
+This repository hosts the high-performance Python FastAPI microservice responsible for satellite raster computer vision and segmentation within the **Road Recovery & Reconstruction System**. It uses standard **PyTorch** and **Torchvision** frameworks to execute a pre-trained **U-Net CNN model**, analyzing multispectral arrays (such as Sentinel-2 or urban rasters) to yield binary road networks, tracking routes even when obscured by thick forestry vegetation or environmental floodwaters.
+
+---
+
+## 🏗️ Clean Project Architecture
+
+The microservice is strictly structured to adhere to **Clean Architecture** Separation of Concerns:
+
+```text
+/ai-service
+├── main.py                     # Main FastAPI application bootstrapping and configurations
+├── requirements.txt            # System dependencies manifest
+├── Dockerfile                  # Multi-step optimized execution container
+├── README.md                   # System manuals and API blueprints
+├── checkpoints/                # Place pre-trained weights in this folder
+│   └── deeplab_road_segmentation.pth
+├── models/                     # Deep Learning Architectures
+│   └── deeplab.py                 # Core PyTorch DeepLabV3+ CNN
+├── routes/                     # Router and controller mappings
+│   └── predict.py              # POST /api/predict-road controller
+├── services/                   # Business and orchestration layers
+│   └── segmentation.py         # Segmentation inference orchestration, checking device target
+└── utils/                      # Helper & math processing functions
+    └── image_processing.py     # Image normalization, resizing, base64 conversions
+```
+
+---
+
+## 🚀 Getting Started
+
+### Method 1: Running in Docker (Recommended)
+
+To run the containerized AI Service with high isolation:
+
+```bash
+# Build the Docker image
+docker build -t road-segmentation-service:latest .
+
+# Run the container mapping internally to your port
+docker run -p 8000:8000 --name road-ai-container road-segmentation-service:latest
+```
+
+Once running, the interactive Swagger UI will be live at: **`http://localhost:8000/docs`**
+
+### Method 2: Running Locally with Python Virtualenv
+
+Ensure you have Python 3.10+ installed.
+
+```bash
+# 1. Initialize virtual environment
+python -m venv venv
+source venv/bin/activate  # On Windows use: venv\Scripts\activate
+
+# 2. Install necessary libraries
+pip install --upgrade pip
+pip install -r requirements.txt
+
+# 3. Start development server using live reload
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+---
+
+## 📌 API Documentation
+
+### **POST** `/api/predict-road`
+Accepts a raw multi-band or standard RGB satellite raster image and handles model inference, returning a precise mask.
+
+#### **Request Headers**
+*   `Content-Type: multipart/form-data`
+
+#### **Request Parameters**
+| Parameter Name | Target | Type | Required | Default | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `file` | Form Body | Binary File | **Yes** | — | Satellite image (PNG, JPG, TIFF, WebP). |
+| `threshold` | Query | `float` | No | `0.5` | Classification confidence value. Range: `[0.0, 1.0]`. |
+
+---
+
+## 📥 Sample Request and Response
+
+### **Sample cURL Request**
+```bash
+curl -X 'POST' \
+  'http://localhost:8000/api/predict-road?threshold=0.55' \
+  -H 'accept: application/json' \
+  -H 'Content-Type: multipart/form-data' \
+  -F 'file=@satellite_image_tile.png;type=image/png'
+```
+
+### **Sample JSON Response**
+```json
+{
+  "road_mask": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAgAAAAIABAMAAA...",
+  "road_coverage_percentage": 24.87,
+  "processing_time_ms": 312.45,
+  "model_parameters": {
+    "device_target": "cuda",
+    "threshold_limit": 0.55,
+    "resolution": "1024x1024"
+  }
+}
+```
+
+---
+
+## 🧠 Model & Mathematical Pipeline
+
+### **1. Image Ingestion and Preprocessing**
+*   **Resolution Standardization:** Satellite imagery tiles vary in resolution. This API resizes the input to a fixed shape of **`(512, 512)`** pixels matching the model structure, using bilinear interpolation:
+    $$\text{Resize}(W, H) \rightarrow (512, 512)$$
+*   **Quantization Normalization:** Convert integer pixel vectors $[0, 255]$ into floating numbers $[0.0, 1.0]$:
+    $$x_{\text{scaled}} = \frac{x}{255.0}$$
+*   **ImageNet Z-score Standarization:** Normalizes distributions over channels using ImageNet dataset averages:
+    $$x_{\text{normalized}} = \frac{x_{\text{scaled}} - \mu}{\sigma}$$
+    *(where $\mu = [0.485, 0.456, 0.406]$ and $\sigma = [0.229, 0.224, 0.225]$)*
+
+### **2. Deep Learning Inference**
+The preprocessed tensor runs through U-Net's double-convolutions, contraction downsamplings (pooling spatial features), bottleneck, and expanding upsamplings integrated with skip connections to restore fine-grain structural boundaries.
+
+### **3. Logistic Classification and Postprocessing**
+*   **Probability Activation:** Sigmoid squashes the output activation maps into bounded probability matrices:
+    $$P(\text{Road} \mid x) = S(z) = \frac{1}{1 + e^{-z}}$$
+*   **Decision Binarization:** Classifies individual pixels according to the chosen confidence threshold ($c$):
+    $$\text{PixelValue} = \begin{cases} 255 & \text{if } P(\text{Road} \mid x) \ge c \\ 0 & \text{if } P(\text{Road} \mid x) < c \end{cases}$$
+*   **Coverage Metric Calculation:** Compute overall percentage ratio of the mapped segment network:
+    $$\text{Road Coverage Percentage} = \frac{\sum \text{Road Pixels}}{\text{Total Pixels}} \times 100$$
+*   **Lossless PNG Transformation:** Converts the binary array back to standard image dimensions and wraps it inside a fast Base64 MIME scheme to allow lag-free rendering overlays on Leaflet/MapLibre web views.
